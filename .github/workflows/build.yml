@@ -1,0 +1,84 @@
+name: Build AirPosture IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          if [ -f "project.yml" ]; then
+            brew install xcodegen
+            xcodegen generate
+          fi
+
+      - name: Ensure GoogleService-Info.plist exists if referenced
+        run: |
+          if grep -rq "GoogleService-Info.plist" AirPosture.xcodeproj AirPostureApp 2>/dev/null && [ ! -f "AirPostureApp/GoogleService-Info.plist" ]; then
+            cat <<EOF > "AirPostureApp/GoogleService-Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CLIENT_ID</key><string>000000000000-mock.apps.googleusercontent.com</string>
+            <key>REVERSED_CLIENT_ID</key><string>com.googleusercontent.apps.000000000000-mock</string>
+            <key>API_KEY</key><string>AIzaSyMockKeyForUnsignedBuild000000000</string>
+            <key>GCM_SENDER_ID</key><string>000000000000</string>
+            <key>PLIST_VERSION</key><string>1</string>
+            <key>BUNDLE_ID</key><string>com.airposture.app</string>
+            <key>PROJECT_ID</key><string>airposture-mock</string>
+            <key>STORAGE_BUCKET</key><string>airposture-mock.appspot.com</string>
+            <key>IS_ADS_ENABLED</key><false/>
+            <key>IS_ANALYTICS_ENABLED</key><false/>
+            <key>IS_APPINVITE_ENABLED</key><true/>
+            <key>IS_GCM_ENABLED</key><true/>
+            <key>IS_SIGNIN_ENABLED</key><true/>
+            <key>GOOGLE_APP_ID</key><string>1:000000000000:ios:0000000000000000</string>
+          </dict>
+          </plist>
+          EOF
+          fi
+
+      - name: Build unsigned archive
+        run: |
+          SCHEME_FILE=$(find AirPosture.xcodeproj -name "*.xcscheme" ! -name "*Tests*" ! -name "*LiveActivity*" | head -n 1)
+          if [ -n "$SCHEME_FILE" ]; then
+            SCHEME=$(basename "$SCHEME_FILE" .xcscheme)
+            echo "Archiving with scheme: $SCHEME"
+            xcodebuild archive \
+              -project AirPosture.xcodeproj \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -archivePath $RUNNER_TEMP/AirPosture.xcarchive \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY=""
+          else
+            echo "No shared scheme found; archiving target: AirPostureApp"
+            xcodebuild archive \
+              -project AirPosture.xcodeproj \
+              -target AirPostureApp \
+              -configuration Release \
+              -destination 'generic/platform=iOS' \
+              -archivePath $RUNNER_TEMP/AirPosture.xcarchive \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY=""
+          fi
+
+      - name: Package IPA
+        run: |
+          mkdir -p $RUNNER_TEMP/Payload
+          cp -r $RUNNER_TEMP/AirPosture.xcarchive/Products/Applications/*.app $RUNNER_TEMP/Payload/
+          cd $RUNNER_TEMP && zip -r AirPosture.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AirPosture-iOS
+          path: ${{ runner.temp }}/AirPosture.ipa
